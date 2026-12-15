@@ -135,6 +135,38 @@ async def test_cancelscope_propagation() -> None:
     assert cancel_scope.cancelled_caught
 
 
+async def test_cancelscope_propagation_after_delivery() -> None:
+    """
+    A call from a worker thread that starts after its scope's cancellation was
+    delivered is cancelled too.
+
+    """
+    delivered = threading.Event()
+    returned = False
+
+    def worker() -> None:
+        nonlocal returned
+        delivered.wait(3)
+        from_thread.run(sleep, 2)
+        returned = True
+
+    async def host() -> None:
+        with cancel_scope:
+            await to_thread.run_sync(worker)
+
+    cancel_scope = CancelScope()
+    with fail_after(5):
+        async with create_task_group() as tg:
+            tg.start_soon(host)
+            await wait_all_tasks_blocked()
+            cancel_scope.cancel()
+            await wait_all_tasks_blocked()
+            delivered.set()
+
+    assert not returned
+    assert cancel_scope.cancelled_caught
+
+
 async def test_cancelscope_propagation_when_abandoned() -> None:
     host_cancelled_event = Event()
     completed_event = Event()
